@@ -208,10 +208,6 @@ document.addEventListener("DOMContentLoaded", () => {
             loadGeneration++;
             clearPasswordDetails();
 
-            window.dispatchEvent(
-                new CustomEvent("vault:entries-changed")
-            );
-
             VaultShell.showView("dashboard");
 
         } catch (error) {

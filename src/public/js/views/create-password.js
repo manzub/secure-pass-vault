@@ -101,10 +101,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (generation !== saveGeneration) return;
 
-            window.dispatchEvent(
-                new CustomEvent("vault:entries-changed")
-            );
-
             VaultShell.showView("dashboard");
 
         } catch (error) {

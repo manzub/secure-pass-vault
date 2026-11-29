@@ -61,8 +61,6 @@
 
                 if (generation !== saveGeneration) return;
 
-                window.dispatchEvent(new CustomEvent("vault:entries-changed"));
-
                 window.VaultShell.showView("dashboard");
 
             } catch (error) {

@@ -18,7 +18,20 @@
         worker.port.onmessage = function (event) {
             const response = event.data ?? {};
 
+            // Unsolicited notification from the SharedWorker
+            if (response.type === "VAULT_AUTO_LOCKED") {
+                window.dispatchEvent(
+                    new CustomEvent("vault:locked")
+                );
+
+                window.VaultShell.showView("unlock");
+
+                return;
+            }
+
+            // Normal request/response handling
             const pending = pendingRequests.get(response.requestId);
+
             if (!pending) return;
 
             clearTimeout(pending.timeout);

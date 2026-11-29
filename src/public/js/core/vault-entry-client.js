@@ -1,6 +1,12 @@
 (function () {
     "use strict";
 
+    function notifyEntriesChanged() {
+        window.dispatchEvent(
+            new CustomEvent("vault:entries-changed")
+        );
+    }
+
     async function createEntry(payload) {
         const entryId = crypto.randomUUID()
             .replaceAll("-", "")
@@ -32,6 +38,8 @@
         if (!response.ok) {
             throw new Error(result.message || "Unable to save entry");
         }
+
+        notifyEntriesChanged()
 
         return result;
     }
@@ -120,6 +128,8 @@
             throw new Error(result.message || "Unable to update entry");
         }
 
+        notifyEntriesChanged()
+
         return result;
     }
 
@@ -145,6 +155,8 @@
 
             throw new Error("Unable to delete entry");
         }
+
+        notifyEntriesChanged()
 
         return true;
     }

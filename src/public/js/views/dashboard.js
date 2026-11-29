@@ -1,6 +1,9 @@
 (function () {
     "use strict";
 
+    let isVaultUnlocked = false;
+    let vaultLifecycleGeneration = 0;
+
     let loadGeneration = 0;
     let searchableEntries = [];
     let securitySummary = null;
@@ -203,6 +206,8 @@
     }
 
     async function loadVaultEntries() {
+        if (!isVaultUnlocked) return;
+
         const generation = ++loadGeneration;
 
         searchableEntries = [];
@@ -218,13 +223,13 @@
         try {
             const entries = await window.VaultEntryClient.getEntries();
 
-            if (generation !== loadGeneration) return;
+            if (!isVaultUnlocked || generation !== loadGeneration) return;
 
             const decryptedEntries = await Promise.all(
                 entries.map(entry => window.VaultEntryClient.decryptEntry(entry))
             );
 
-            if (generation !== loadGeneration) return;
+            if (!isVaultUnlocked || generation !== loadGeneration) return;
 
             const passwordEntries = decryptedEntries.map((payload, index) => ({
                 entryId: entries[index].entryId,
@@ -256,7 +261,7 @@
             renderSecurityOverview();
 
         } catch (error) {
-            if (generation !== loadGeneration) return;
+            if (!isVaultUnlocked || generation !== loadGeneration) return;
 
             searchableEntries = [];
             securitySummary = null;;
@@ -288,12 +293,20 @@
 
         // Register event listeners first
         window.addEventListener("vault:unlocked", async () => {
+            vaultLifecycleGeneration++;
+            isVaultUnlocked = true;
+
             statusElement.textContent = "Vault unlocked";
+
             await loadVaultEntries();
         });
 
         window.addEventListener("vault:locked", () => {
+            vaultLifecycleGeneration++
+            isVaultUnlocked = false;
             loadGeneration++;
+
+            statusElement.textContent = "Vault unlocked";
 
             searchableEntries = [];
             searchInput.value = "";
@@ -317,6 +330,8 @@
         });
 
         window.addEventListener("vault:entries-changed", async () => {
+            if (!isVaultUnlocked) return;
+
             await loadVaultEntries();
         });
 
@@ -413,8 +428,12 @@
         });
 
         // Check initial vault status LAST
+        const generation = vaultLifecycleGeneration;
+
         try {
             const result = await window.VaultWorkerClient.send("STATUS");
+
+            if (generation !== vaultLifecycleGeneration) return;
 
             if (result.stale) return;
 
@@ -424,11 +443,14 @@
             }
 
             window.VaultShell.showView("dashboard");
-            statusElement.textContent = "Vault unlocked";
 
-            window.dispatchEvent(new CustomEvent("vault:unlocked"));
+            window.dispatchEvent(
+                new CustomEvent("vault:unlocked")
+            );
 
         } catch (error) {
+            if (generation !== vaultLifecycleGeneration) return;
+
             statusElement.textContent = "Unable to check vault status";
         }
     });

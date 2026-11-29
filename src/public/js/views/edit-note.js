@@ -108,8 +108,6 @@
 
                 if (generation !== saveGeneration) return;
 
-                window.dispatchEvent(new CustomEvent("vault:entries-changed"));
-
                 // Return to the updated note, not the dashboard.
                 window.dispatchEvent(new CustomEvent("vault:note-selected", {
                     detail: { entryId }

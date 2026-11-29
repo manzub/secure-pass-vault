@@ -107,11 +107,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
             message.textContent = "";
 
-            // Notify the dashboard that its entries have changed.
-            window.dispatchEvent(
-                new CustomEvent("vault:entries-changed")
-            );
-
             // Clear the edit form before leaving.
             loadGeneration++;
             clearForm();

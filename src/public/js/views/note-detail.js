@@ -103,10 +103,6 @@
 
                 clearNoteDetails();
 
-                window.dispatchEvent(
-                    new CustomEvent("vault:entries-changed")
-                );
-
                 window.VaultShell.showView("dashboard");
 
             } catch (error) {
