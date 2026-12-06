@@ -15,6 +15,7 @@ const INACTIVITY_TIMEOUT = 5 * 60 * 1000;
 
 let lastActivity = 0;
 let inactivityTimer = null;
+let pendingUnlockSession = null;
 
 const connectedPorts = new Set();
 
@@ -65,19 +66,27 @@ function enforceInactivityTimeout() {
 
 function clearVault() {
     clearInactivityTimer();
+
     vaultState.lock();
+
     lastActivity = 0
+    pendingUnlockSession = null;
 }
 
-async function getAuthenticatedUserId() {
-
-    const generation = vaultState.getGeneration();
-
-    function clearIfCurrent() {
-        vaultState.lockIfCurrent(generation);
+function clearVaultIfCurrent(expectedGeneration) {
+    if (!vaultState.lockIfCurrent(expectedGeneration)) {
+        return false;
     }
 
+    clearInactivityTimer();
+    lastActivity = 0;
 
+    notifyVaultLocked();
+
+    return true;
+}
+
+async function getAuthenticatedSession() {
     let response;
 
     try {
@@ -87,13 +96,10 @@ async function getAuthenticatedUserId() {
             cache: "no-store"
         });
     } catch (error) {
-        clearIfCurrent();
         throw new Error("Unable to verify session");
     }
 
     if (!response.ok) {
-        clearIfCurrent();
-
         if (response.status === 401) {
             throw new Error("Session expired");
         }
@@ -106,35 +112,64 @@ async function getAuthenticatedUserId() {
     try {
         data = await response.json();
     } catch (error) {
-        clearIfCurrent();
         throw new Error("Invalid session response");
     }
 
-    if (typeof data?.userId !== "string" || !data.userId) {
-        clearIfCurrent();
+    if (
+        typeof data?.userId !== "string" ||
+        !data.userId ||
+        typeof data?.authSessionId !== "string" ||
+        !data.authSessionId
+    ) {
         throw new Error("Invalid session identity");
     }
 
-    return data.userId;
+    return {
+        userId: data.userId,
+        authSessionId: data.authSessionId
+    };
 }
 
-async function requireUnlockedVault() {
-    enforceInactivityTimeout()
+function sessionsMatch(first, second) {
+    return (
+        first?.userId === second?.userId &&
+        first?.authSessionId === second?.authSessionId &&
+        typeof first?.userId === "string" &&
+        first.userId.length > 0 &&
+        typeof first?.authSessionId === "string" &&
+        first.authSessionId.length > 0
+    );
+}
+
+function getVaultSession() {
+    return {
+        userId: vaultState.getOwnerId(),
+        authSessionId: vaultState.getAuthSessionId()
+    };
+}
+
+async function requireUnlockedVault(requestSession) {
+    enforceInactivityTimeout();
 
     const generation = vaultState.getGeneration();
-    const ownerId = vaultState.getOwnerId();
-    const key = vaultState.getKey();
 
-    if (!key || !ownerId) {
+    if (!vaultState.isUnlocked()) {
         throw new Error("Vault is locked");
     }
 
-    let currentUserId;
+    const key = vaultState.getKey();
+    const vaultSession = getVaultSession();
+
+    if (!sessionsMatch(requestSession, vaultSession)) {
+        throw new Error("Request session mismatch");
+    }
+
+    let authenticatedSession;
 
     try {
-        currentUserId = await getAuthenticatedUserId();
+        authenticatedSession = await getAuthenticatedSession();
     } catch (error) {
-        vaultState.lockIfCurrent(generation);
+        clearVaultIfCurrent(generation);
 
         throw new Error("Authentication required");
     }
@@ -145,8 +180,9 @@ async function requireUnlockedVault() {
         throw new Error("Vault state changed");
     }
 
-    if (currentUserId !== ownerId) {
-        vaultState.lockIfCurrent(generation);
+    if (!sessionsMatch(vaultSession, authenticatedSession)) {
+        clearVaultIfCurrent(generation);
+
         throw new Error("Vault session mismatch");
     }
 
@@ -159,14 +195,18 @@ self.onconnect = function (event) {
     connectedPorts.add(port);
 
     port.onmessage = async function (event) {
-        const { type, requestId } = event.data ?? {};
+        const { type, requestId, session: requestSession } = event.data ?? {};
 
         switch (type) {
             case "STATUS": {
+                enforceInactivityTimeout();
+
                 const generation = vaultState.getGeneration();
 
                 try {
-                    const currentUserId = await getAuthenticatedUserId();
+                    const currentSession = await getAuthenticatedSession();
+
+                    enforceInactivityTimeout();
 
                     if (!vaultState.isCurrent(generation)) {
                         port.postMessage({
@@ -175,11 +215,24 @@ self.onconnect = function (event) {
                             unlocked: false,
                             stale: true
                         });
+
                         break;
                     }
 
-                    if (vaultState.getOwnerId() !== currentUserId) {
-                        vaultState.lockIfCurrent(generation);
+                    if (!sessionsMatch(requestSession, currentSession)) {
+                        port.postMessage({
+                            type: "STATUS_RESULT",
+                            requestId,
+                            workerInstanceId,
+                            unlocked: false,
+                            sessionMismatch: true
+                        });
+
+                        break;
+                    }
+
+                    if (vaultState.isUnlocked() && !sessionsMatch(getVaultSession(), currentSession)) {
+                        clearVaultIfCurrent(generation);
                     }
 
                     port.postMessage({
@@ -197,14 +250,16 @@ self.onconnect = function (event) {
                             unlocked: false,
                             stale: true
                         });
+
                         break;
                     }
 
-                    vaultState.lockIfCurrent(generation);
+                    clearVaultIfCurrent(generation);
 
                     port.postMessage({
                         type: "STATUS_RESULT",
                         requestId,
+                        workerInstanceId,
                         unlocked: false
                     });
                 }
@@ -213,41 +268,94 @@ self.onconnect = function (event) {
             }
 
             case "ACTIVITY": {
-                const expired = enforceInactivityTimeout();
+                enforceInactivityTimeout();
 
-                if (!expired && vaultState.isUnlocked()) {
-                    recordActivity();
+                if (!vaultState.isUnlocked()) {
+                    port.postMessage({
+                        type: "ACTIVITY_RESULT",
+                        requestId,
+                        workerInstanceId,
+                        unlocked: false
+                    });
+
+                    break;
                 }
+
+                if (!sessionsMatch(requestSession, getVaultSession())) {
+                    port.postMessage({
+                        type: "ACTIVITY_RESULT",
+                        requestId,
+                        workerInstanceId,
+                        unlocked: false,
+                        sessionMismatch: true
+                    });
+
+                    break;
+                }
+
+                recordActivity();
 
                 port.postMessage({
                     type: "ACTIVITY_RESULT",
                     requestId,
                     workerInstanceId,
-                    unlocked: vaultState.isUnlocked()
+                    unlocked: true
                 });
 
                 break;
             }
 
-            case "LOCK":
+            case "LOCK": {
+                enforceInactivityTimeout();
+
+                const activeSession = vaultState.isUnlocked()
+                    ? getVaultSession()
+                    : pendingUnlockSession;
+
+                if (
+                    activeSession !== null &&
+                    !sessionsMatch(requestSession, activeSession)
+                ) {
+                    port.postMessage({
+                        type: "LOCK_RESULT",
+                        requestId,
+                        workerInstanceId,
+                        success: false,
+                        unlocked: false,
+                        sessionMismatch: true
+                    });
+
+                    break;
+                }
+
                 clearVault();
 
                 port.postMessage({
                     type: "LOCK_RESULT",
                     requestId,
                     workerInstanceId,
+                    success: true,
                     unlocked: false
                 });
+
                 break;
+            }
 
             case "UNLOCK": {
-                clearVault();
-                const generation = vaultState.getGeneration();
+                let generation = vaultState.getGeneration();
 
                 try {
                     const { unlockSecret, settings } = event.data;
 
-                    const userId = await getAuthenticatedUserId();
+                    const initialSession = await getAuthenticatedSession();
+
+                    if (!vaultState.isCurrent(generation)) {
+                        throw new Error("Unlock operation cancelled");
+                    }
+
+                    if (!sessionsMatch(requestSession, initialSession)) {
+                        throw new Error("Request session mismatch");
+                    }
 
                     if (typeof unlockSecret !== "string" || !settings) {
                         throw new Error("Invalid unlock request");
@@ -270,6 +378,10 @@ self.onconnect = function (event) {
                         wrappedKey: VaultCrypto.base64ToArrayBuffer(settings.wrappedVaultKey)
                     };
 
+                    clearVault();
+                    generation = vaultState.getGeneration();
+                    pendingUnlockSession = initialSession;
+
                     const key = await VaultKeyDerivation.unlockVault(
                         unlockSecret,
                         metadata
@@ -285,7 +397,7 @@ self.onconnect = function (event) {
                         break;
                     }
 
-                    const currentUserId = await getAuthenticatedUserId();
+                    const currentSession = await getAuthenticatedSession();
 
                     if (!vaultState.isCurrent(generation)) {
                         port.postMessage({
@@ -297,8 +409,8 @@ self.onconnect = function (event) {
                         break;
                     }
 
-                    if (currentUserId !== userId) {
-                        vaultState.lockIfCurrent(generation);
+                    if (!sessionsMatch(initialSession, currentSession)) {
+                        clearVaultIfCurrent(generation);
 
                         port.postMessage({
                             type: "UNLOCK_RESULT",
@@ -306,10 +418,19 @@ self.onconnect = function (event) {
                             success: false,
                             message: "Session changed during unlock"
                         });
+
                         break;
                     }
 
-                    vaultState.unlock(key, userId, generation);
+                    vaultState.unlock(
+                        key,
+                        initialSession.userId,
+                        initialSession.authSessionId,
+                        generation
+                    );
+
+                    pendingUnlockSession = null;
+
                     recordActivity()
 
                     port.postMessage({
@@ -320,6 +441,10 @@ self.onconnect = function (event) {
                     });
 
                 } catch (error) {
+                    if (vaultState.isCurrent(generation) && sessionsMatch(pendingUnlockSession, requestSession)) {
+                        pendingUnlockSession = null;
+                    }
+
                     port.postMessage({
                         type: "UNLOCK_RESULT",
                         requestId,
@@ -348,7 +473,7 @@ self.onconnect = function (event) {
                         throw new Error("Invalid entry data");
                     }
 
-                    const { key, generation } = await requireUnlockedVault();
+                    const { key, generation } = await requireUnlockedVault(requestSession);
 
                     const { iv, ciphertext } = await VaultCrypto.encryptPayload(
                         payload,
@@ -403,7 +528,7 @@ self.onconnect = function (event) {
                         throw new Error("Invalid encrypted entry");
                     }
 
-                    const { key, generation } = await requireUnlockedVault();
+                    const { key, generation } = await requireUnlockedVault(requestSession);
 
                     const iv = VaultCrypto.base64ToArrayBuffer(entry.iv);
                     const ciphertext = VaultCrypto.base64ToArrayBuffer(entry.ciphertext);

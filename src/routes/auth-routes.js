@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const requireAuth = require("../hooks/require-auth");
 const { loginSchema } = require("../schemas/login-schema");
 const { userSchema } = require("../schemas/user-schema");
@@ -43,8 +44,9 @@ async function authRoutes(fastify, options) {
                     resolve();
                 })
             })
-            // assign userId
-            request.session.userId = user._id.toString()
+            // Establish authenticated session identity
+            request.session.userId = user._id.toString();
+            request.session.authSessionId = randomUUID();
             // save session
             await new Promise((resolve, reject) => {
                 request.session.save((error) => {
@@ -61,8 +63,9 @@ async function authRoutes(fastify, options) {
     })
 
     fastify.get("/api/auth/session", { preHandler: requireAuth }, async function (request, reply) {
-        return reply.code(200).send({
-            userId: request.session.userId
+        return reply.header("Cache-Control", "no-store").code(200).send({
+            userId: request.session.userId,
+            authSessionId: request.session.authSessionId
         });
     });
 

@@ -4,11 +4,24 @@
     function createVaultState() {
         let vaultKey = null;
         let vaultOwnerId = null;
+        let vaultAuthSessionId = null;
         let operationGeneration = 0;
+
+        function clearVaultState() {
+            operationGeneration++;
+
+            vaultKey = null;
+            vaultOwnerId = null;
+            vaultAuthSessionId = null;
+        }
 
         return {
             getGeneration() {
                 return operationGeneration;
+            },
+
+            getAuthSessionId() {
+                return vaultAuthSessionId;
             },
 
             isCurrent(generation) {
@@ -16,7 +29,11 @@
             },
 
             isUnlocked() {
-                return vaultKey !== null && vaultOwnerId !== null;
+                return (
+                    vaultKey !== null &&
+                    vaultOwnerId !== null &&
+                    vaultAuthSessionId !== null
+                );
             },
 
             getKey() {
@@ -27,32 +44,36 @@
                 return vaultOwnerId;
             },
 
-            unlock(key, ownerId, expectedGeneration) {
+            unlock(key, ownerId, authSessionId, expectedGeneration) {
                 if (expectedGeneration !== operationGeneration) {
                     throw new Error("Stale vault operation");
                 }
 
-                if (!key || typeof ownerId !== "string" || !ownerId) {
+                if (
+                    !key ||
+                    typeof ownerId !== "string" ||
+                    !ownerId ||
+                    typeof authSessionId !== "string" ||
+                    !authSessionId
+                ) {
                     throw new Error("Invalid vault state");
                 }
 
                 vaultKey = key;
                 vaultOwnerId = ownerId;
+                vaultAuthSessionId = authSessionId;
             },
 
             lock() {
-                operationGeneration++;
-                vaultKey = null;
-                vaultOwnerId = null;
+                clearVaultState();
             },
+
             lockIfCurrent(expectedGeneration) {
                 if (expectedGeneration !== operationGeneration) {
                     return false;
                 }
 
-                operationGeneration++;
-                vaultKey = null;
-                vaultOwnerId = null;
+                clearVaultState();
 
                 return true;
             }

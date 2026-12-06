@@ -31,8 +31,6 @@
             body: JSON.stringify(encrypted.entry)
         });
 
-        handleUnauthorized(response)
-
         const result = await response.json();
 
         if (!response.ok) {
@@ -50,8 +48,6 @@
             credentials: "same-origin",
             cache: "no-store"
         });
-
-        handleUnauthorized(response)
 
         if (!response.ok) {
             throw new Error("Unable to retrieve vault entries");
@@ -73,8 +69,6 @@
                 cache: "no-store"
             }
         );
-
-        handleUnauthorized(response)
 
         if (response.status === 404) {
             throw new Error("Entry not found");
@@ -120,8 +114,6 @@
             }
         );
 
-        handleUnauthorized(response)
-
         const result = await response.json();
 
         if (!response.ok) {
@@ -138,15 +130,13 @@
             throw new Error("Invalid entry ID");
         }
 
-        const response = await fetch(
+        const response = await window.AuthFetch(
             `/api/vault-entries/${encodeURIComponent(entryId)}`,
             {
                 method: "DELETE",
                 credentials: "same-origin"
             }
         );
-
-        handleUnauthorized(response)
 
         if (!response.ok) {
             if (response.status === 404) {
@@ -175,14 +165,6 @@
             ...result.payload
         };
     }
-
-    function handleUnauthorized(response) {
-        if (response.status === 401) {
-            window.location.replace("/login");
-            throw new Error("Session expired");
-        }
-    }
-
     window.VaultEntryClient = {
         createEntry,
         getEntries,

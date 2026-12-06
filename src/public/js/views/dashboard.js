@@ -427,10 +427,14 @@
             }
         });
 
-        // Check initial vault status LAST
+        // Initialize authentication and check vault status
         const generation = vaultLifecycleGeneration;
 
         try {
+            await window.AuthSession.initialize();
+
+            if (generation !== vaultLifecycleGeneration) return;
+
             const result = await window.VaultWorkerClient.send("STATUS");
 
             if (generation !== vaultLifecycleGeneration) return;
@@ -451,7 +455,15 @@
         } catch (error) {
             if (generation !== vaultLifecycleGeneration) return;
 
-            statusElement.textContent = "Unable to check vault status";
+            console.error("Vault initialization failed:", error);
+
+            statusElement.textContent = "Unable to initialize vault";
+
+            window.dispatchEvent(
+                new CustomEvent("vault:locked")
+            );
+
+            window.VaultShell.showView("unlock");
         }
     });
 })();

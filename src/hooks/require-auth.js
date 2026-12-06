@@ -1,5 +1,5 @@
 async function requireAuth(request, reply) {
-    if (request.session?.userId) {
+    if (request.session?.userId && request.session?.authSessionId) {
         return;
     }
 

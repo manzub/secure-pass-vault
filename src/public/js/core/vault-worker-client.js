@@ -45,7 +45,9 @@
         return worker;
     }
 
-    function send(type, data = {}) {
+    async function send(type, data = {}) {
+        const session = window.AuthSession.get();
+
         connect();
 
         return new Promise((resolve, reject) => {
@@ -66,7 +68,11 @@
                 worker.port.postMessage({
                     ...data,
                     type,
-                    requestId
+                    requestId,
+                    session: {
+                        userId: session.userId,
+                        authSessionId: session.authSessionId
+                    }
                 });
             } catch (error) {
                 clearTimeout(timeout);

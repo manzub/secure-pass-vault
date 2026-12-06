@@ -116,6 +116,7 @@ async function vaultEntryRoutes(fastify, options) {
             const entryId = new ObjectId(request.params.id)
 
             const resp = await options.vaultEntriesCollection.deleteOne({ _id: entryId, userId })
+
             if (resp.deletedCount === 0) return reply.code(404).send({ message: "Vault entry not found" });
 
             return reply.code(200).send({ message: "Vault entry deleted successfully" });
